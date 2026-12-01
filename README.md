@@ -108,6 +108,7 @@ server:
   # user_header: X-User  # header your auth proxy sets; logged on every write
   # trusted_proxies: ["10.0.0.0/8"]  # only these may set user_header and X-Forwarded-For
   # idle_timeout: 2m     # close idle keep-alive connections
+  # telemetry: false     # stop HTTP request metrics and spans
 
 # features:              # every feature is on unless set to false; see Features below
 #   create_topic: false
@@ -340,6 +341,111 @@ and its target. Request bodies are not stored, and secrets are redacted.
 ```json
 {"level":"INFO","msg":"audit","user":"ada@example.com","cluster":"prod","action":"groups.reset","method":"POST","status":200,"target_group":"billing"}
 ```
+
+### Metrics (OpenTelemetry)
+
+The console sends its own metrics and traces over OTLP with
+[tell](https://github.com/rakunlabs/tell): HTTP request metrics and spans,
+Go runtime metrics when enabled, and an `up` gauge. They go to an
+OpenTelemetry Collector (or anything that takes OTLP, such as Grafana Alloy,
+Tempo or Mimir's OTLP endpoint), which passes them on to Prometheus or
+another backend. Without a collector nothing is sent and nothing changes.
+
+The standard `OTEL_*` variables work without any config, and config values
+win over them:
+
+```sh
+OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317   # https:// turns TLS on
+OTEL_EXPORTER_OTLP_PROTOCOL=grpc                         # or http/protobuf (port 4318)
+OTEL_RESOURCE_ATTRIBUTES=service.name=kafka-console,deployment.environment=prod
+OTEL_METRICS_EXPORTER=none                               # no metrics; OTEL_TRACES_EXPORTER=none for traces
+```
+
+`server.telemetry: false` (or `KAFKA_CONSOLE_SERVER_TELEMETRY=false`) stops
+measuring HTTP requests while the cluster metrics below still go out.
+
+`kafka_metrics` also exports **cluster metrics with
+[kminion](https://github.com/redpanda-data/kminion)'s names and labels**, so
+its Grafana dashboards ([cluster 14012](https://grafana.com/grafana/dashboards/14012),
+[topic 14013](https://grafana.com/grafana/dashboards/14013),
+[consumer group 14014](https://grafana.com/grafana/dashboards/14014)) and
+alerts on `kminion_kafka_consumer_group_topic_lag` keep working with no
+separate kminion deployment. Every cluster is read every `interval` in the
+background and exports send the last reading, so the interval alone sets the
+load on the brokers.
+
+```yaml
+telemetry:
+  collector: otel-collector:4317   # or OTEL_EXPORTER_OTLP_ENDPOINT; empty sends nothing
+  # protocol: grpc                 # or http/protobuf (port 4318)
+  metric:
+    default:
+      go_runtime: true
+
+kafka_metrics:
+  enabled: true
+  # namespace: kminion             # metric prefix; kminion's dashboards expect kminion
+  # interval: 30s                  # how often each cluster is read
+  # timeout: 25s                   # bounds one reading; at most the interval
+  # cluster_label: cluster         # label with the console's cluster name; "-" leaves it out
+  # clusters: [prod]               # only these clusters; empty means all
+  topics:
+    # enabled: true
+    granularity: partition         # or topic: only sums, far fewer series
+    # allowed: ["/^orders-.*/"]    # a literal name, or a regex between slashes
+    ignored: ["/^_.*/"]            # wins over allowed
+    # info_config_keys: [cleanup.policy]   # topic configs added as labels to topic_info
+    # info_refresh: 5m             # configs and cluster version are read again this often
+  consumer_groups:
+    # enabled: true
+    granularity: partition
+    # allowed / ignored like topics
+  # log_dirs:
+  #   enabled: true                # broker and topic sizes; asks every broker for every partition
+  #   refresh: 1m                  # so it is read this often, not every interval
+```
+
+| Metric | Labels |
+|---|---|
+| `kminion_exporter_up` | `version`; 0 when the last reading of the cluster failed or was incomplete |
+| `kminion_kafka_cluster_info` | `cluster_version`, `broker_count`, `controller_id`, `cluster_id` |
+| `kminion_kafka_broker_info` | `broker_id`, `address`, `port`, `rack_id`, `is_controller` |
+| `kminion_kafka_broker_log_dir_size_total_bytes` | `broker_id`, `address`, `port`, `rack_id` |
+| `kminion_kafka_topic_log_dir_size_total_bytes` | `topic_name` |
+| `kminion_kafka_topic_info` | `topic_name`, `partition_count`, `replication_factor`, configured keys |
+| `kminion_kafka_topic_{low,high}_water_mark_sum` | `topic_name` |
+| `kminion_kafka_topic_partition_{low,high}_water_mark` | `topic_name`, `partition_id` |
+| `kminion_kafka_consumer_group_info` | `group_id`, `protocol`, `protocol_type`, `state`, `coordinator_id`; 1 when Stable |
+| `kminion_kafka_consumer_group_members`, `_empty_members` | `group_id` |
+| `kminion_kafka_consumer_group_topic_members`, `_topic_assigned_partitions` | `group_id`, `topic_name` |
+| `kminion_kafka_consumer_group_topic_lag`, `_topic_offset_sum` | `group_id`, `topic_name` |
+| `kminion_kafka_consumer_group_topic_partition_lag` | `group_id`, `topic_name`, `partition_id` |
+
+Every series also carries `cluster` (see `cluster_label`). Lag is read like
+kminion's default `adminApi` mode. Not exported: kminion's end-to-end probe,
+connection probe and `kminion_kafka_consumer_group_offset_commits_total` (it
+needs `__consumer_offsets` to be consumed), so the dashboard panels on offset
+commits stay empty.
+
+Each reading costs, per cluster: a cached metadata request, one start and
+one end offset request per broker, and the group list, describes and
+committed offsets in batches of 200 groups. Topic configs (only the
+configured keys), the version and log dir sizes are read on their own
+refresh, and a refused one (a missing ACL) is not asked again before it.
+Readings of one cluster never overlap, and a failed reading drops every
+series but `kminion_exporter_up 0` rather than exporting stale lag.
+
+The OpenTelemetry SDK keeps at most 2000 series per metric; past that the
+rest merge into one overflow series and the console logs a warning once.
+Per-partition lag on a large cluster can pass it: raise it with
+`OTEL_GO_X_CARDINALITY_LIMIT` (0 for no limit), use `granularity: topic`, or
+filter topics and groups.
+
+The console's principal needs Describe on the cluster, topics and groups and
+DescribeConfigs on topics; what it may not see is left out, and the cluster's
+`kminion_exporter_up` turns 0. In Prometheus, names come through the
+collector's Prometheus exporter unchanged; enable its resource-to-label
+conversion if you filter on `service_name` rather than `job`.
 
 ## MCP endpoint
 

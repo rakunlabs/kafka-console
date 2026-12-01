@@ -25,6 +25,20 @@ mcp:
   # bearer token; keep the token out of this file.
   allow_writes: true     # local only: writes still need MCP's confirm preview
 
+# OTLP metrics and traces; set OTEL_EXPORTER_OTLP_ENDPOINT or collector to send.
+# telemetry:
+#   collector: localhost:4317
+#   metric:
+#     default:
+#       go_runtime: true
+
+# kminion-compatible cluster metrics (see README "Metrics"); needs telemetry.
+# kafka_metrics:
+#   enabled: true
+#   interval: 30s
+#   topics:
+#     ignored: ["/^_.*/"]
+
 clusters:
   local:
     brokers: ["localhost:19092"]

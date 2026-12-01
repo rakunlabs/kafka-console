@@ -14,6 +14,7 @@ import (
 	mrecover "github.com/rakunlabs/ada/middleware/recover"
 	mrequestid "github.com/rakunlabs/ada/middleware/requestid"
 	mserver "github.com/rakunlabs/ada/middleware/server"
+	mtelemetry "github.com/rakunlabs/ada/middleware/telemetry"
 
 	"github.com/rakunlabs/kafka-console/internal/config"
 	"github.com/rakunlabs/kafka-console/internal/kafka"
@@ -93,14 +94,22 @@ func newServer(cfg *config.Config, registry *kafka.Registry, ui fs.FS) (*ada.Ser
 		slog.Warn("server.trusted_proxies is not set: the user header and X-Forwarded-For in audit lines are taken from any client as they are")
 	}
 
-	server := ada.New()
-	server.Use(
+	middlewares := []func(http.Handler) http.Handler{
 		mrecover.Middleware(),
 		mserver.Middleware(config.ServiceName),
 		mrequestid.Middleware(),
 		mlog.Middleware(),
-		mencoding.Middleware(),
-	)
+	}
+	if cfg.Server.TelemetryOn() {
+		// Global providers, set by tell; noop without a collector.
+		middlewares = append(middlewares, mtelemetry.Middleware(mtelemetry.WithFilter(func(r *http.Request) bool {
+			return r.URL.Path != "/healthz"
+		})))
+	}
+	middlewares = append(middlewares, mencoding.Middleware())
+
+	server := ada.New()
+	server.Use(middlewares...)
 	if err := mountMCP(server, cfg, registry, endpoints, proxies); err != nil {
 		return nil, err
 	}

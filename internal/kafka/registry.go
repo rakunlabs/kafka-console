@@ -38,6 +38,9 @@ func (r *Registry) Get(name string) (*Client, bool) {
 	return c, ok
 }
 
+// All returns every cluster's client by name.
+func (r *Registry) All() map[string]*Client { return r.clients }
+
 func (r *Registry) Close() {
 	for _, c := range r.clients {
 		c.Close()

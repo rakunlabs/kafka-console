@@ -43,6 +43,8 @@ type Client struct {
 
 	overviews *memo[*Overview]
 	diskUsage *memo[*DiskUsage]
+
+	metricsState metricsState
 }
 
 // Settings are the console-wide settings a cluster's connection uses.

@@ -14,6 +14,7 @@ import (
 	"github.com/rakunlabs/chu"
 	"github.com/rakunlabs/chu/loader/loaderenv"
 	"github.com/rakunlabs/logi"
+	"github.com/rakunlabs/tell"
 
 	_ "github.com/rakunlabs/chu/loader/external/loaderawssecrets"
 	_ "github.com/rakunlabs/chu/loader/external/loaderawsssm"
@@ -41,6 +42,13 @@ type Config struct {
 	Limits   Limits              `cfg:"limits"`
 	Clusters map[string]*Cluster `cfg:"clusters"`
 	MCP      MCP                 `cfg:"mcp"`
+
+	// Telemetry sends the console's own metrics and traces over OTLP; with
+	// no collector (here or in OTEL_EXPORTER_OTLP_ENDPOINT) nothing is sent.
+	Telemetry tell.Config `cfg:"telemetry"`
+	// KafkaMetrics exports cluster metrics with kminion's names and labels
+	// through the same telemetry, so kminion dashboards keep working.
+	KafkaMetrics KafkaMetrics `cfg:"kafka_metrics"`
 }
 
 // Cache sets how long the cluster overview and its disk usage are kept in
@@ -367,7 +375,14 @@ type Server struct {
 	// IdleTimeout closes keep-alive connections idle this long. There is no
 	// write timeout: message reads, tails and replays stream for minutes.
 	IdleTimeout time.Duration `cfg:"idle_timeout" default:"2m"`
+	// Telemetry records HTTP request metrics and spans through the
+	// telemetry collector; false turns it off. Unset means on. Without a
+	// collector nothing is sent either way.
+	Telemetry *bool `cfg:"telemetry"`
 }
+
+// TelemetryOn reports whether HTTP requests are measured.
+func (s Server) TelemetryOn() bool { return s.Telemetry == nil || *s.Telemetry }
 
 type Cluster struct {
 	Brokers []string `cfg:"brokers"`
@@ -614,6 +629,7 @@ func (c *Config) prepare() error {
 // and drops blocks left empty, such as a schema_registry without URLs.
 func (c *Config) normalize() {
 	c.Server.BasePath = normalizeBasePath(c.Server.BasePath)
+	c.KafkaMetrics.normalize()
 
 	for _, cluster := range c.Clusters {
 		if cluster == nil {
@@ -666,6 +682,10 @@ func (c *Config) validate() error {
 	}
 
 	if err := c.MCP.validate(c.Clusters); err != nil {
+		return err
+	}
+
+	if err := c.KafkaMetrics.validate(c.Clusters); err != nil {
 		return err
 	}
 
