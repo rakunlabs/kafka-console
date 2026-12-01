@@ -13,6 +13,7 @@ import (
 	"github.com/rakunlabs/kafka-console/internal/config"
 	"github.com/rakunlabs/kafka-console/internal/kafka"
 	"github.com/rakunlabs/kafka-console/internal/metrics"
+	"github.com/rakunlabs/kafka-console/internal/peers"
 	"github.com/rakunlabs/kafka-console/internal/server"
 )
 
@@ -51,8 +52,30 @@ func run(ctx context.Context) error {
 	}
 	defer registry.Close()
 
+	// The background work ends with this context before the deferred
+	// closes below wait for it, so a signal and a startup error alike stop
+	// it first.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	group, err := peers.New(ctx, cfg.Peers)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		cancel()
+
+		if err := group.Close(); err != nil {
+			slog.Warn("peers: leave", "error", err)
+		}
+	}()
+
+	if group != nil && !cfg.KafkaMetrics.Enabled {
+		slog.Warn("peers is enabled but kafka_metrics is not: the instances join each other with nothing to share")
+	}
+
 	if cfg.KafkaMetrics.Enabled {
-		stop, err := startKafkaMetrics(ctx, cfg, collector, registry)
+		stop, err := startKafkaMetrics(ctx, cfg, collector, registry, group)
 		if err != nil {
 			return fmt.Errorf("kafka metrics; %w", err)
 		}
@@ -71,7 +94,10 @@ func run(ctx context.Context) error {
 	return nil
 }
 
-func startKafkaMetrics(ctx context.Context, cfg *config.Config, collector *tell.Collector, registry *kafka.Registry) (func(), error) {
+// kafkaMetricsLock is the leadership the Kafka metrics are read under.
+const kafkaMetricsLock = "kafka-console-kafka-metrics"
+
+func startKafkaMetrics(ctx context.Context, cfg *config.Config, collector *tell.Collector, registry *kafka.Registry, group *peers.Group) (func(), error) {
 	if collector.IsMetricNoop() {
 		slog.Warn("kafka_metrics is enabled but telemetry has no metric collector: set telemetry.collector or OTEL_EXPORTER_OTLP_ENDPOINT; cluster metrics are not exported")
 
@@ -89,9 +115,17 @@ func startKafkaMetrics(ctx context.Context, cfg *config.Config, collector *tell.
 	}
 
 	ctx, cancel := context.WithCancel(ctx)
-	exporter.Start(ctx)
 
-	slog.Info("kafka metrics exporting", "namespace", cfg.KafkaMetrics.Namespace, "interval", cfg.KafkaMetrics.Interval)
+	// With peers, only the leader reads and exports; the others wait to
+	// take over. The exporter's Close waits for a running export before
+	// the clusters it reads are closed.
+	if group != nil {
+		group.Lead(ctx, kafkaMetricsLock, exporter.Run)
+	} else {
+		exporter.Start(ctx)
+	}
+
+	slog.Info("kafka metrics exporting", "namespace", cfg.KafkaMetrics.Namespace, "interval", cfg.KafkaMetrics.Interval, "leader_only", group != nil)
 
 	return func() {
 		cancel()

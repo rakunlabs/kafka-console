@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -86,6 +87,7 @@ func TestExporterKminionMetrics(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	e.active.Store(true)
 	e.read(ctx, e.clusters[0])
 
 	var rm metricdata.ResourceMetrics
@@ -186,6 +188,7 @@ func TestTopicGranularityDropsPartitionSeries(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	e.active.Store(true)
 	e.read(t.Context(), e.clusters[0])
 
 	var rm metricdata.ResourceMetrics
@@ -256,6 +259,7 @@ func TestFailedReadDropsSeries(t *testing.T) {
 		return points(rm)
 	}
 
+	e.active.Store(true)
 	e.read(t.Context(), e.clusters[0])
 	if got := collect(); len(got["kminion_kafka_topic_high_water_mark_sum"]) != 1 || got["kminion_exporter_up"][0].Value != 1 {
 		t.Fatalf("first reading not exported: %v", got)
@@ -294,6 +298,7 @@ func TestSeriesLimitWarnsOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	e.active.Store(true)
 	e.read(t.Context(), e.clusters[0])
 
 	var rm metricdata.ResourceMetrics
@@ -304,4 +309,133 @@ func TestSeriesLimitWarnsOnce(t *testing.T) {
 	if !e.warnedLimit.Load() {
 		t.Error("no warning for 5 topic series over a limit of 3")
 	}
+}
+
+// Outside Run, as on an instance that does not lead, nothing is exported,
+// exporter_up neither: the leader is the only source.
+func TestRunExportsOnlyWhileRunning(t *testing.T) {
+	cfg := config.KafkaMetrics{
+		Namespace: "kminion", Interval: time.Hour, Timeout: time.Second, ClusterLabel: "cluster",
+		Topics:         config.KafkaMetricsTopics{Granularity: config.GranularityTopic},
+		ConsumerGroups: config.KafkaMetricsGroups{Granularity: config.GranularityTopic},
+	}
+
+	reader := metricsdk.NewManualReader()
+	provider := metricsdk.NewMeterProvider(metricsdk.WithReader(reader))
+
+	src := staticSource{&kafka.MetricsSnapshot{
+		At:     time.Now(),
+		Topics: []kafka.TopicMetrics{{Name: "a", Partitions: 1, Complete: true, HighSum: 7}},
+	}}
+
+	e, err := New(cfg, "test", provider, map[string]Source{"x": src}, []string{"x"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	count := func() int {
+		var rm metricdata.ResourceMetrics
+		if err := reader.Collect(t.Context(), &rm); err != nil {
+			t.Fatal(err)
+		}
+
+		n := 0
+		for _, ps := range points(rm) {
+			n += len(ps)
+		}
+
+		return n
+	}
+
+	if n := count(); n != 0 {
+		t.Fatalf("%d points before Run", n)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+
+	go func() {
+		e.Run(ctx)
+		close(done)
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for count() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("nothing exported while running")
+		}
+
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	cancel()
+	<-done
+
+	if n := count(); n != 0 {
+		t.Errorf("%d points after Run ended", n)
+	}
+}
+
+// Close waits for a Run started by someone else, such as the leadership,
+// and a Run starting after Close does not run.
+func TestCloseWaitsForRun(t *testing.T) {
+	cfg := config.KafkaMetrics{
+		Namespace: "kminion", Interval: time.Hour, Timeout: time.Second, ClusterLabel: "-",
+		Topics:         config.KafkaMetricsTopics{Granularity: config.GranularityTopic},
+		ConsumerGroups: config.KafkaMetricsGroups{Granularity: config.GranularityTopic},
+	}
+
+	provider := metricsdk.NewMeterProvider(metricsdk.WithReader(metricsdk.NewManualReader()))
+
+	src := &blockingSource{entered: make(chan struct{}), release: make(chan struct{})}
+
+	e, err := New(cfg, "test", provider, map[string]Source{"x": src}, []string{"x"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	go e.Run(ctx)
+
+	<-src.entered
+	cancel()
+
+	closed := make(chan struct{})
+	go func() {
+		_ = e.Close()
+		close(closed)
+	}()
+
+	select {
+	case <-closed:
+		t.Fatal("Close returned while a reading was running")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	close(src.release)
+	<-closed
+
+	ran := make(chan struct{})
+	go func() {
+		e.Run(t.Context())
+		close(ran)
+	}()
+
+	select {
+	case <-ran:
+	case <-time.After(time.Second):
+		t.Fatal("Run after Close did not return at once")
+	}
+}
+
+type blockingSource struct {
+	entered, release chan struct{}
+	once             sync.Once
+}
+
+func (b *blockingSource) MetricsSnapshot(ctx context.Context, _ kafka.MetricsOptions) (*kafka.MetricsSnapshot, error) {
+	b.once.Do(func() { close(b.entered) })
+	<-b.release
+
+	return nil, ctx.Err()
 }

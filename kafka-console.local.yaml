@@ -39,6 +39,13 @@ mcp:
 #   topics:
 #     ignored: ["/^_.*/"]
 
+# Several instances: only the elected leader reads the Kafka metrics.
+# peers:
+#   enabled: true
+#   dns_addr: kafka-console-headless
+#   replicas: 3
+#   security_key: change-me
+
 clusters:
   local:
     brokers: ["localhost:19092"]

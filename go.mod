@@ -18,6 +18,7 @@ require (
 	github.com/rakunlabs/ada/middleware/requestid v0.5.4
 	github.com/rakunlabs/ada/middleware/server v0.5.4
 	github.com/rakunlabs/ada/middleware/telemetry v0.5.4
+	github.com/rakunlabs/alan v0.5.0
 	github.com/rakunlabs/cache v0.5.0
 	github.com/rakunlabs/chu v0.5.4
 	github.com/rakunlabs/chu/loader/external/loaderawssecrets v0.0.0-20261120091206-402e5e0a5c94
@@ -125,6 +126,7 @@ require (
 	github.com/oklog/ulid/v2 v2.1.2 // indirect
 	github.com/pierrec/lz4/v4 v4.1.34 // indirect
 	github.com/pkg/browser v0.0.0-20240102092130-5ac0b6a4141c // indirect
+	github.com/quic-go/quic-go v0.59.0 // indirect
 	github.com/rakunlabs/gofret v0.2.1 // indirect
 	github.com/rakunlabs/ok v0.1.1 // indirect
 	github.com/rakunlabs/tummy v0.1.3 // indirect

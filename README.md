@@ -447,6 +447,57 @@ DescribeConfigs on topics; what it may not see is left out, and the cluster's
 collector's Prometheus exporter unchanged; enable its resource-to-label
 conversion if you filter on `service_name` rather than `job`.
 
+### Several instances
+
+Give every instance its own `service.instance.id`, or their HTTP counters
+land in one series and overwrite each other:
+
+```yaml
+env:
+  - name: POD_NAME
+    valueFrom: { fieldRef: { fieldPath: metadata.name } }
+  - name: OTEL_RESOURCE_ATTRIBUTES
+    value: service.name=kafka-console,service.instance.id=$(POD_NAME)
+```
+
+With `kafka_metrics` on, join the instances with `peers` so only one of
+them reads Kafka and exports the cluster metrics; otherwise each does, and
+the load and series multiply. The instances find each other through
+[alan](https://github.com/rakunlabs/alan) (QUIC over UDP, TLS 1.3) and elect a
+leader. When it stops the next one takes over within a second; when it
+crashes, after `heartbeat_timeout`. The others export no Kafka series at all.
+
+```yaml
+peers:
+  enabled: true
+  dns_addr: kafka-console-headless.kafka.svc.cluster.local   # every instance's address
+  port: 7946                       # UDP, the same on every instance
+  replicas: 3                      # a leader needs a majority in sight
+  # security_key: set with KAFKA_CONSOLE_PEERS_SECURITY_KEY; only instances with it may join
+  # heartbeat_interval: 5s
+  # heartbeat_timeout: 15s         # how long a crashed leader's work waits to move
+```
+
+In Kubernetes `dns_addr` is a headless service over the pods, with
+`publishNotReadyAddresses: true` so instances find each other while starting:
+
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka-console-headless
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: { app: kafka-console }
+  ports: [{ name: peers, port: 7946, protocol: UDP }]
+```
+
+Set `replicas` to the deployment's replicas: a leader is kept only while a
+majority sees each other, so a split network cannot export twice, and with
+fewer than a majority running nothing is exported until more return. Without
+`security_key` anyone reaching the port can join and take the leadership.
+
 ## MCP endpoint
 
 MCP is off by default. Enable it in the same console configuration:

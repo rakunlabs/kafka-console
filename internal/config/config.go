@@ -49,6 +49,9 @@ type Config struct {
 	// KafkaMetrics exports cluster metrics with kminion's names and labels
 	// through the same telemetry, so kminion dashboards keep working.
 	KafkaMetrics KafkaMetrics `cfg:"kafka_metrics"`
+	// Peers joins several instances of the console itself, so the Kafka
+	// metrics are read by one of them.
+	Peers Peers `cfg:"peers"`
 }
 
 // Cache sets how long the cluster overview and its disk usage are kept in
@@ -686,6 +689,10 @@ func (c *Config) validate() error {
 	}
 
 	if err := c.KafkaMetrics.validate(c.Clusters); err != nil {
+		return err
+	}
+
+	if err := c.Peers.validate(); err != nil {
 		return err
 	}
 

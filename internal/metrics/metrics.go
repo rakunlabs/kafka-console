@@ -75,8 +75,13 @@ type Exporter struct {
 
 	in instruments
 
-	reg metric.Registration
-	wg  sync.WaitGroup
+	// active is set while Run runs; exports are empty otherwise.
+	active atomic.Bool
+
+	reg    metric.Registration
+	mu     sync.Mutex
+	closed bool
+	wg     sync.WaitGroup
 }
 
 // New registers the instruments on provider. Start begins reading.
@@ -121,16 +126,54 @@ func New(cfg config.KafkaMetrics, version string, provider metric.MeterProvider,
 	return e, nil
 }
 
-// Start reads every cluster now and then every interval until ctx ends.
+// Start runs the export in the background until ctx ends.
 func (e *Exporter) Start(ctx context.Context) {
+	go e.Run(ctx)
+}
+
+// Run reads every cluster now and then every interval, and exports the
+// readings, until ctx ends. Nothing is exported outside Run, so an instance
+// that runs it only while it leads sends no Kafka series otherwise. Close
+// waits for every Run, however it was started.
+func (e *Exporter) Run(ctx context.Context) {
+	// Added under the lock Close takes, so a Run starting while Close
+	// waits either is waited for or does not run at all.
+	e.mu.Lock()
+	if e.closed {
+		e.mu.Unlock()
+
+		return
+	}
+	e.wg.Add(1)
+	e.mu.Unlock()
+
+	defer e.wg.Done()
+
+	var wg sync.WaitGroup
+
+	e.active.Store(true)
+
 	for _, c := range e.clusters {
-		e.wg.Go(func() { e.loop(ctx, c) })
+		wg.Go(func() { e.loop(ctx, c) })
+	}
+
+	wg.Wait()
+
+	e.active.Store(false)
+
+	for _, c := range e.clusters {
+		c.last.Store(nil)
+		c.ok.Store(false)
 	}
 }
 
 // Close stops reporting and waits for the readers, which stop with the
-// context given to Start.
+// context given to Start or Run.
 func (e *Exporter) Close() error {
+	e.mu.Lock()
+	e.closed = true
+	e.mu.Unlock()
+
 	e.wg.Wait()
 
 	if e.reg != nil {
@@ -302,6 +345,10 @@ type point struct {
 }
 
 func (e *Exporter) observe(o metric.Observer) {
+	if !e.active.Load() {
+		return
+	}
+
 	var counts map[*metric.Int64ObservableGauge]int
 	if e.seriesLimit > 0 && !e.warnedLimit.Load() {
 		counts = map[*metric.Int64ObservableGauge]int{}
