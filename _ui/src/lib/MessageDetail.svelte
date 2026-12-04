@@ -98,6 +98,10 @@
     width = null
     saveDetailWidth(null)
   }
+
+  // A long header value is cut to one line; the open one shows in full in a
+  // read-only box, selected for copying. Walking to another message closes it.
+  let open = $state<{ m: Message; i: number } | null>(null)
 </script>
 
 <div class="panel detail" class:sheet class:drawer bind:this={el} role={sheet || drawer ? 'dialog' : undefined} aria-modal={sheet ? 'true' : undefined}
@@ -167,7 +171,26 @@
       <table class="headers">
         <tbody>
           {#each m.headers as h, i (i)}
-            <tr><td class="mono">{h.key}</td><td class="mono">{h.value}</td></tr>
+            {@const isOpen = open?.m === m && open.i === i}
+            <tr class:open={isOpen}>
+              <td class="mono hkey" title={isOpen ? undefined : h.key}>{h.key}</td>
+              <td class="mono hval">
+                {#if isOpen}
+                  <textarea class="mono" readonly spellcheck="false" aria-label="Header {h.key} value"
+                    rows={Math.min(10, Math.max(2, Math.ceil(h.value.length / 48)))} value={h.value}
+                    {@attach (t) => { t.focus(); t.select() }}
+                    onkeydown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); open = null } }}></textarea>
+                {:else}
+                  <button type="button" class="hshow" title="Show the whole value" onclick={() => (open = { m, i })}>{#if h.null}<span class="faint">null</span>{:else}{h.value}{/if}</button>
+                {/if}
+              </td>
+              <td class="hacts">
+                <button class="ghost icon" title={isOpen ? 'Collapse' : 'Show the whole value'} aria-label={isOpen ? 'Collapse header' : 'Expand header'}
+                  aria-expanded={isOpen} onclick={() => (open = isOpen ? null : { m, i })}>{#if isOpen}<ChevronUp size={13} />{:else}<ChevronDown size={13} />{/if}</button>
+                <button class="ghost icon" title="Copy value" aria-label="Copy header {h.key} value"
+                  onclick={() => clip.copy(h.value, `header-${i}`)}>{#if clip.copied === `header-${i}`}<Check size={13} />{:else}<Copy size={13} />{/if}</button>
+              </td>
+            </tr>
           {/each}
         </tbody>
       </table>
@@ -212,7 +235,17 @@
   section { padding: 12px; border-bottom: 1px solid var(--border); }
   section:last-child { border-bottom: 0; }
   .label { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; color: var(--text-2); margin-bottom: 6px; }
-  .headers td { padding: 4px 8px; font-size: 12px; }
+  .headers { table-layout: fixed; }
+  .headers td { padding: 4px 8px; font-size: 12px; vertical-align: top; }
+  .headers .hkey { width: 35%; overflow: hidden; text-overflow: ellipsis; }
+  .headers .hval { overflow: hidden; }
+  .headers .hacts { width: 56px; padding: 2px 4px; text-align: right; }
+  .headers .open .hkey { white-space: normal; overflow-wrap: anywhere; }
+  .hshow { display: block; width: 100%; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+  .hshow:hover { text-decoration: underline dotted; text-underline-offset: 3px; }
+  .hval textarea { display: block; width: 100%; max-height: 50vh; font-size: 12px; resize: vertical; overflow-wrap: anywhere; }
+  .hacts .icon { padding: 2px; }
 
   /* The drawer leaves the list's left side visible, so rows stay clickable
      and j/k keep walking it; under lg it starts below the app header. */
