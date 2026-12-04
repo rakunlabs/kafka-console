@@ -50,7 +50,7 @@ func (c *Client) groupTopics(ctx context.Context, groups []string) map[string]ma
 	)
 
 	wg.Go(func() { fetched = c.admin.FetchManyOffsets(ctx, groups...) })
-	wg.Go(func() { described, _ = c.admin.DescribeGroups(ctx, groups...) })
+	wg.Go(func() { described, _ = c.describeGroups(ctx, groups...) })
 	wg.Wait()
 
 	for _, r := range fetched {
@@ -205,6 +205,12 @@ func (c *Client) groupSummaries(ctx context.Context, names []string) ([]GroupSum
 
 	out := make([]GroupSummary, 0, len(lags))
 	for _, l := range lags.Sorted() {
+		// Listed to a principal that may describe the cluster, but not
+		// describable by it: left out, as brokers do for the others.
+		if errors.Is(l.DescribeErr, kerr.GroupAuthorizationFailed) {
+			continue
+		}
+
 		s := GroupSummary{
 			Name:         l.Group,
 			State:        l.State,

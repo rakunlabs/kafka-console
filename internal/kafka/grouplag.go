@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"sync"
 
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kerr"
+	"github.com/twmb/franz-go/pkg/kmsg"
 )
 
 // groupLag is kadm.Client.Lag without its all-or-nothing failure: kadm drops
@@ -33,7 +35,7 @@ func (c *Client) groupLag(ctx context.Context, groups ...string) (kadm.Described
 		wg        sync.WaitGroup
 	)
 
-	wg.Go(func() { described, err = c.admin.DescribeGroups(ctx, groups...) })
+	wg.Go(func() { described, err = c.describeGroups(ctx, groups...) })
 	wg.Go(func() { fetched = c.admin.FetchManyOffsets(ctx, groups...) })
 	wg.Wait()
 
@@ -110,4 +112,52 @@ func describeErr(err error) error {
 	}
 
 	return kerr.GroupIDNotFound
+}
+
+// describeGroups is kadm.Client.DescribeGroups without failing a whole
+// coordinator's batch on one refused group. Brokers list every group to a
+// principal that may describe the cluster, so a batch often holds groups the
+// principal may not describe; kadm then drops every group of that batch.
+// Such batches are described again one group at a time, and a refused group
+// gets GroupAuthorizationFailed on its own entry.
+func (c *Client) describeGroups(ctx context.Context, groups ...string) (kadm.DescribedGroups, error) {
+	described, err := c.admin.DescribeGroups(ctx, groups...)
+
+	var se *kadm.ShardErrors
+	if !errors.As(err, &se) {
+		return described, err
+	}
+
+	if described == nil {
+		described = kadm.DescribedGroups{}
+	}
+
+	var kept []kadm.ShardError
+
+	for _, s := range se.Errs {
+		req, ok := s.Req.(*kmsg.DescribeGroupsRequest)
+		if !ok || !errors.Is(s.Err, kerr.GroupAuthorizationFailed) {
+			kept = append(kept, s)
+
+			continue
+		}
+
+		for _, g := range req.Groups {
+			one, oerr := c.admin.DescribeGroups(ctx, g)
+			switch {
+			case errors.Is(oerr, kerr.GroupAuthorizationFailed):
+				described[g] = kadm.DescribedGroup{Group: g, Err: kerr.GroupAuthorizationFailed}
+			case oerr != nil:
+				kept = append(kept, kadm.ShardError{Req: s.Req, Err: oerr, Broker: s.Broker})
+			default:
+				maps.Copy(described, one)
+			}
+		}
+	}
+
+	if len(kept) == 0 {
+		return described, nil
+	}
+
+	return described, &kadm.ShardErrors{Name: se.Name, AllFailed: se.AllFailed && len(described) == 0, Errs: kept}
 }

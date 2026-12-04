@@ -5,9 +5,9 @@ go 1.27.2
 require (
 	github.com/bufbuild/protocompile v0.14.1
 	github.com/denizgursoy/kafka-mcp v0.2.8
-	github.com/dop251/goja v0.0.0-20261127213540-516d13cfa287
+	github.com/dop251/goja v0.0.0-20261202220427-71e94f4462ff
 	github.com/fxamacker/cbor/v2 v2.10.0
-	github.com/gomarkdown/markdown v0.0.0-20261130145839-248d44e01036
+	github.com/gomarkdown/markdown v0.0.0-20261203163025-8cdbd496c265
 	github.com/modelcontextprotocol/go-sdk v1.9.0
 	github.com/rakunlabs/ada v0.5.4
 	github.com/rakunlabs/ada/handler/folder v0.5.4
@@ -32,12 +32,12 @@ require (
 	github.com/rakunlabs/logi v0.4.6
 	github.com/rakunlabs/tell v0.2.2
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
-	github.com/twmb/avro v1.10.0
-	github.com/twmb/franz-go v1.22.3
-	github.com/twmb/franz-go/pkg/kadm v1.20.0
-	github.com/twmb/franz-go/pkg/kfake v0.0.0-20261109062748-d6ea02a174bc
-	github.com/twmb/franz-go/pkg/kmsg v1.15.2
-	github.com/twmb/franz-go/pkg/sr v1.8.0
+	github.com/twmb/avro v1.11.0
+	github.com/twmb/franz-go v1.22.4
+	github.com/twmb/franz-go/pkg/kadm v1.20.1
+	github.com/twmb/franz-go/pkg/kfake v0.0.0-20261202171748-8112c51a2cb3
+	github.com/twmb/franz-go/pkg/kmsg v1.15.3
+	github.com/twmb/franz-go/pkg/sr v1.9.0
 	github.com/twmb/tlscfg v1.3.0
 	github.com/vmihailenco/msgpack/v5 v5.4.1
 	go.opentelemetry.io/otel v1.47.0

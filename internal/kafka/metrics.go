@@ -637,7 +637,7 @@ func (c *Client) metricsGroups(ctx context.Context, allow func(string) bool) ([]
 	fetched := make(kadm.FetchOffsetsResponses, len(names))
 
 	for batch := range slices.Chunk(names, describeGroupsBatch) {
-		described, derr := c.admin.DescribeGroups(ctx, batch...)
+		described, derr := c.describeGroups(ctx, batch...)
 		if derr != nil {
 			var se *kadm.ShardErrors
 			if !errors.As(derr, &se) || se.AllFailed {
@@ -660,6 +660,13 @@ func (c *Client) metricsGroups(ctx context.Context, allow func(string) bool) ([]
 			}
 
 			if g.Err != nil {
+				// Brokers list every group to a principal that may
+				// describe the cluster; the ones it may not describe are
+				// left out, like refused topics.
+				if errors.Is(g.Err, kerr.GroupAuthorizationFailed) {
+					continue
+				}
+
 				err = errors.Join(err, fmt.Errorf("group %q; %w", name, g.Err))
 
 				continue
