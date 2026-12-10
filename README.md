@@ -728,6 +728,10 @@ boundary already protects MCP. Proxy protection must cover `/mcp` as well as
 `/api`. Browser origins are rejected by default; allow a trusted browser MCP
 client with `mcp.allow_origins: ["https://trusted-client.example"]`. An allowed
 origin may drive all tools exposed to it. The UI's existing auth behavior is unchanged.
+If the proxy checks its own header, such as `X-API-Key`, list it in
+`mcp.allow_headers: ["x-api-key"]` so the browser's preflight allows it. The
+proxy must pass `OPTIONS` preflights through without that header, since browsers
+never send it on a preflight.
 
 ## Development
 

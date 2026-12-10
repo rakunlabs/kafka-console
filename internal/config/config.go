@@ -289,6 +289,9 @@ type MCP struct {
 	AllowWrites  bool     `cfg:"allow_writes"`
 	AuthToken    string   `cfg:"auth_token" log:"-"`
 	AllowOrigins []string `cfg:"allow_origins"`
+	// AllowHeaders adds request headers allowed_origins may send, such as an
+	// API key an authenticating proxy in front of the console checks.
+	AllowHeaders []string `cfg:"allow_headers"`
 	// PublicURL overrides the address download and upload links are built
 	// on, such as https://kafka.example.com. Empty, the usual case, uses the
 	// address each request arrived at, honouring X-Forwarded-Proto and

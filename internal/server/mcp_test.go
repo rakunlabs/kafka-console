@@ -546,6 +546,37 @@ func TestMCPAuditUserComesFromTheConsole(t *testing.T) {
 	}
 }
 
+// A proxy in front of the console may check its own header; a browser must be
+// allowed to send it, or the preflight fails without Allow-Origin.
+func TestMCPPreflightAllowsConfiguredHeaders(t *testing.T) {
+	cfg := &config.Config{
+		Clusters: map[string]*config.Cluster{"local": {Brokers: []string{"localhost:1"}}},
+		MCP: config.MCP{Enabled: true, AllowOrigins: []string{"https://chat.example"}, AllowHeaders: []string{"x-api-key"},
+			Endpoints: map[string]*config.MCPEndpoint{"default": {Cluster: "local", Path: "/mcp/local"}}},
+	}
+	registry, err := kafka.NewRegistry(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	server := ada.New()
+	if err := mountTestMCP(server, cfg, registry); err != nil {
+		t.Fatal(err)
+	}
+
+	for headers, allowed := range map[string]bool{"x-api-key,content-type": true, "x-other": false} {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodOptions, "/mcp/local", nil)
+		r.Header.Set("Origin", "https://chat.example")
+		r.Header.Set("Access-Control-Request-Method", http.MethodPost)
+		r.Header.Set("Access-Control-Request-Headers", headers)
+		w := httptest.NewRecorder()
+		server.ServeHTTP(w, r)
+		if got := w.Header().Get("Access-Control-Allow-Origin") == "https://chat.example"; got != allowed {
+			t.Fatalf("%s: allowed = %v, want %v (status %d)", headers, got, allowed, w.Code)
+		}
+	}
+}
+
 // Download and upload links live below each endpoint. The agent's curl sends
 // no bearer token, so the links must not need one, while origins are still
 // refused and nothing else below the endpoint falls through to the UI.

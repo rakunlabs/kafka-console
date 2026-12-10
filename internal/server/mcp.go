@@ -201,9 +201,10 @@ func mcpHandler(cfg *config.Config, registry *kafka.Registry, endpoints []mcpEnd
 	links = mcpGuard(config.MCP{AllowOrigins: cfg.MCP.AllowOrigins}, links)
 	if len(cfg.MCP.AllowOrigins) > 0 {
 		handler = mcors.Middleware(mcors.WithConfig(mcors.Cors{
-			AllowOrigins:  cfg.MCP.AllowOrigins,
-			AllowMethods:  []string{http.MethodGet, http.MethodPost, http.MethodDelete, http.MethodOptions},
-			AllowHeaders:  []string{"content-type", "accept", "authorization", "cache-control", "last-event-id", "mcp-session-id", "mcp-protocol-version"},
+			AllowOrigins: cfg.MCP.AllowOrigins,
+			AllowMethods: []string{http.MethodGet, http.MethodPost, http.MethodDelete, http.MethodOptions},
+			AllowHeaders: append([]string{"content-type", "accept", "authorization", "cache-control", "last-event-id", "mcp-session-id", "mcp-protocol-version"},
+				cfg.MCP.AllowHeaders...),
 			ExposeHeaders: []string{"Mcp-Session-Id"},
 		}))(handler)
 	}

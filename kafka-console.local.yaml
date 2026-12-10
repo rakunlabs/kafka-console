@@ -24,6 +24,9 @@ mcp:
   # Set KAFKA_CONSOLE_MCP_AUTH_TOKEN when starting the console to require a
   # bearer token; keep the token out of this file.
   allow_writes: true     # local only: writes still need MCP's confirm preview
+  allow_origins:         # browser MCP clients allowed to connect (e.g. ../at chat)
+    - "http://localhost:3000"
+    - "http://127.0.0.1:3000"
 
 # OTLP metrics and traces; set OTEL_EXPORTER_OTLP_ENDPOINT or collector to send.
 # telemetry:
