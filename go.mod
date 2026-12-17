@@ -9,16 +9,16 @@ require (
 	github.com/fxamacker/cbor/v2 v2.10.0
 	github.com/gomarkdown/markdown v0.0.0-20261203163025-8cdbd496c265
 	github.com/modelcontextprotocol/go-sdk v1.9.0
-	github.com/rakunlabs/ada v0.5.4
-	github.com/rakunlabs/ada/handler/folder v0.5.4
-	github.com/rakunlabs/ada/handler/swagger v0.5.4-1
-	github.com/rakunlabs/ada/middleware/cors v0.5.4
-	github.com/rakunlabs/ada/middleware/encoding v0.5.4
-	github.com/rakunlabs/ada/middleware/log v0.5.4
-	github.com/rakunlabs/ada/middleware/recover v0.5.4
-	github.com/rakunlabs/ada/middleware/requestid v0.5.4
-	github.com/rakunlabs/ada/middleware/server v0.5.4
-	github.com/rakunlabs/ada/middleware/telemetry v0.5.4
+	github.com/rakunlabs/ada v0.6.0
+	github.com/rakunlabs/ada/handler/folder v0.6.0
+	github.com/rakunlabs/ada/handler/swagger v0.6.0
+	github.com/rakunlabs/ada/middleware/cors v0.6.0
+	github.com/rakunlabs/ada/middleware/encoding v0.6.0
+	github.com/rakunlabs/ada/middleware/log v0.6.0
+	github.com/rakunlabs/ada/middleware/recover v0.6.0
+	github.com/rakunlabs/ada/middleware/requestid v0.6.0
+	github.com/rakunlabs/ada/middleware/server v0.6.0
+	github.com/rakunlabs/ada/middleware/telemetry v0.6.0
 	github.com/rakunlabs/alan v0.5.0
 	github.com/rakunlabs/cache v0.5.0
 	github.com/rakunlabs/chu v0.5.4

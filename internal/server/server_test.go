@@ -238,3 +238,29 @@ func TestAPIDocs(t *testing.T) {
 		t.Errorf("count endpoint missing from the spec")
 	}
 }
+
+// Kafka allows a slash in group IDs, schema subjects, SCRAM users and the
+// console's own cluster names. The UI escapes it as %2F; each such request
+// must reach its handler with the whole name, not 404 as two segments.
+func TestNamesWithSlashReachTheirHandler(t *testing.T) {
+	h := newTestServer(t, &config.Config{
+		Clusters: map[string]*config.Cluster{"local": {Brokers: []string{"localhost:1"}}, "team/a": {Brokers: []string{"localhost:1"}}},
+	})
+
+	for _, tc := range []struct {
+		method, path string
+		want         int
+	}{
+		// No broker or registry answers here, so reaching the handler is a
+		// 502 or a 501, while a route that did not match would be a 404.
+		{http.MethodGet, "/api/v1/clusters/local/groups/team%2Fa", http.StatusBadGateway},
+		{http.MethodGet, "/api/v1/clusters/local/topics/orders/count?group=team%2Fa", http.StatusBadGateway},
+		{http.MethodGet, "/api/v1/clusters/local/schemas/subjects/team%2Fa", http.StatusNotImplemented},
+		{http.MethodGet, "/api/v1/clusters/team%2Fa/topics", http.StatusBadGateway},
+	} {
+		w := serve(t, h, tc.method, tc.path)
+		if w.Code != tc.want {
+			t.Errorf("%s %s: %d, want %d: %s", tc.method, tc.path, w.Code, tc.want, w.Body.String())
+		}
+	}
+}
