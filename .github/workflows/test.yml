@@ -21,6 +21,7 @@ jobs:
           args: --timeout 10m --new-from-rev=HEAD~1 --issues-exit-code=0
       - name: Run tests
         run: |
+          go generate ./internal/server/ && git diff --exit-code -- internal/server/docs || { echo "::error::API docs are out of date: run make docs"; exit 1; }
           GOPATH="$(dirname ${PWD})" golangci-lint run --issues-exit-code=0 --output.checkstyle.path=golangci-lint-report.out ./...
           go test -coverprofile=coverage.out -json ./... > test-report.out
       - name: SonarCloud Scan
@@ -33,7 +34,7 @@ jobs:
             -Dsonar.go.tests.reportPaths=test-report.out
             -Dsonar.go.golangci-lint.reportPaths=golangci-lint-report.out
             -Dsonar.sources=.
-            -Dsonar.exclusions=**/vendor/**,**/*_test.go,_ui/node_modules/**,internal/server/dist/**
+            -Dsonar.exclusions=**/vendor/**,**/*_test.go,_ui/node_modules/**,internal/server/dist/**,internal/server/docs/**
             -Dsonar.tests=.
             -Dsonar.test.inclusions=**/*_test.go
         env:

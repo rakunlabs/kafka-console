@@ -9,6 +9,7 @@ import (
 
 	"github.com/rakunlabs/ada"
 	"github.com/rakunlabs/ada/handler/folder"
+	mcors "github.com/rakunlabs/ada/middleware/cors"
 	mencoding "github.com/rakunlabs/ada/middleware/encoding"
 	mlog "github.com/rakunlabs/ada/middleware/log"
 	mrecover "github.com/rakunlabs/ada/middleware/recover"
@@ -121,7 +122,22 @@ func newServer(cfg *config.Config, registry *kafka.Registry, ui fs.FS) (*ada.Ser
 	base := cfg.Server.BasePath
 	root := server.Group(base, securityHeaders)
 
-	s.routes(root.Group(apiPrefix, sameOrigin, limitBody, auditWrites(cfg.Server.UserHeader, proxies...)))
+	cors := cfg.Server.CORS
+	api := []func(http.Handler) http.Handler{}
+	if len(cors.AllowOrigins) > 0 {
+		api = append(api, mcors.Middleware(mcors.WithConfig(mcors.Cors{
+			AllowOrigins:     cors.AllowOrigins,
+			AllowMethods:     []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete},
+			AllowHeaders:     append([]string{"content-type", "accept", "authorization", "cache-control", "last-event-id", "x-request-id"}, cors.AllowHeaders...),
+			AllowCredentials: cors.AllowCredentials,
+			ExposeHeaders:    []string{"Content-Disposition", "X-Request-Id"},
+			MaxAge:           600,
+		})))
+	}
+	api = append(api, sameOrigin(newOriginMatcher(cors.AllowOrigins)), limitBody, auditWrites(cfg.Server.UserHeader, proxies...))
+
+	s.routes(root.Group(apiPrefix, api...))
+	mountDocs(root, base)
 
 	if err := mountUI(root, base, ui); err != nil {
 		return nil, err
@@ -169,6 +185,7 @@ func (s *Server) routes(api *ada.Mux) {
 	c.POST("/topics/{topic}/partitions", s.addPartitions, alterTopic)
 	c.POST("/topics/{topic}/delete-records", s.deleteRecords, deleteRecords)
 	c.GET("/topics/{topic}/consumers", s.topicConsumers)
+	c.GET("/topics/{topic}/count", s.countMessages)
 
 	c.GET("/topics/{topic}/messages", s.messages)
 	c.GET("/topics/{topic}/record-times", s.recordTimes)

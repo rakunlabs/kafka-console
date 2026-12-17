@@ -13,6 +13,38 @@ import (
 	"github.com/rakunlabs/kafka-console/internal/kafka"
 )
 
+// messages
+//
+//	@Summary		Read messages
+//	@Description	Reads up to limit matching records and returns them with where to continue.
+//	@Description	With stream=true the answer is newline-delimited JSON events (message, progress, done or error) sent as they are found; closing the connection stops the read.
+//	@Tags			messages
+//	@Produce		json,application/x-ndjson
+//	@Param			cluster		path		string	true	"Cluster name"
+//	@Param			topic		path		string	true	"Topic name"
+//	@Param			start		query		string	false	"Where to start; last reads the last offset records of each partition"	Enums(newest, oldest, offset, timestamp, last)	default(newest)
+//	@Param			offset		query		int		false	"Start offset, or the record count for start=last"						minimum(0)
+//	@Param			timestamp	query		int		false	"Start time for start=timestamp, unix milliseconds"
+//	@Param			since		query		int		false	"Skip records written before this time, unix milliseconds"
+//	@Param			until		query		int		false	"Skip records written after this time, unix milliseconds"
+//	@Param			exact		query		bool	false	"Check every later offset for out-of-order timestamps instead of using the time index for until"
+//	@Param			limit		query		int		false	"Most records to return, at most 1000 (default 50)"								minimum(0)
+//	@Param			timeout		query		int		false	"Seconds before the read stops"													minimum(0)
+//	@Param			after		query		string	false	"Continue a previous read: its next as partition:offset pairs, comma separated"	example(0:120,1:98)
+//	@Param			stream		query		bool	false	"Stream newline-delimited JSON events"
+//	@Param			filter		query		string	false	"Filter script run on each record"
+//	@Param			q			query		string	false	"Keep records whose key, value or headers contain this text (case-insensitive)"
+//	@Param			raw			query		bool	false	"Skip Schema Registry decoding"
+//	@Param			key_as		query		string	false	"Read keys in this format instead of guessing"		Enums(text, json, msgpack, cbor, hex, base64, uint)
+//	@Param			value_as	query		string	false	"Read values in this format instead of guessing"	Enums(text, json, msgpack, cbor, hex, base64, uint)
+//	@Param			partitions	query		string	false	"Comma separated partitions; empty reads all"		example(0,1,2)
+//	@Success		200			{object}	kafka.ConsumeResult
+//	@Failure		400			{object}	apiError	"Invalid request"
+//	@Failure		403			{object}	apiError	"No access"
+//	@Failure		404			{object}	apiError	"Unknown cluster or topic"
+//	@Failure		502			{object}	apiError	"Kafka error"
+//	@Failure		504			{object}	apiError	"The read timed out"
+//	@Router			/clusters/{cluster}/topics/{topic}/messages [get]
 func (s *Server) messages(c *ada.Context) error {
 	q := c.Request.URL.Query()
 
@@ -104,6 +136,20 @@ func recordRef(c *ada.Context) (kafka.RecordRef, error) {
 
 // recordTimes answers when records were written: ?at=0:12,3:40 lists
 // partition:offset pairs.
+//
+//	@Summary		Record timestamps
+//	@Description	When the given records were written.
+//	@Tags			messages
+//	@Produce		json
+//	@Param			cluster	path		string	true	"Cluster name"
+//	@Param			topic	path		string	true	"Topic name"
+//	@Param			at		query		string	false	"partition:offset pairs, comma separated"	example(0:12,3:40)
+//	@Success		200		{array}		kafka.RecordTime
+//	@Failure		400		{object}	apiError	"Invalid request"
+//	@Failure		403		{object}	apiError	"No access"
+//	@Failure		404		{object}	apiError	"Unknown cluster or topic"
+//	@Failure		502		{object}	apiError	"Kafka error"
+//	@Router			/clusters/{cluster}/topics/{topic}/record-times [get]
 func (s *Server) recordTimes(c *ada.Context) error {
 	refs, err := parseRefs(c.Request.URL.Query().Get("at"))
 	if err != nil {
@@ -135,6 +181,22 @@ func parseRefs(text string) ([]kafka.RecordRef, error) {
 	return refs, nil
 }
 
+// message
+//
+//	@Summary		Get one message
+//	@Description	One record, decoded and without truncation.
+//	@Tags			messages
+//	@Produce		json
+//	@Param			cluster		path		string	true	"Cluster name"
+//	@Param			topic		path		string	true	"Topic name"
+//	@Param			partition	path		int		true	"Partition"	minimum(0)
+//	@Param			offset		path		int		true	"Offset"	minimum(0)
+//	@Success		200			{object}	kafka.Message
+//	@Failure		400			{object}	apiError	"Invalid request"
+//	@Failure		403			{object}	apiError	"No access"
+//	@Failure		404			{object}	apiError	"Unknown cluster, topic or record"
+//	@Failure		502			{object}	apiError	"Kafka error"
+//	@Router			/clusters/{cluster}/topics/{topic}/messages/{partition}/{offset} [get]
 func (s *Server) message(c *ada.Context) error {
 	ref, err := recordRef(c)
 	if err != nil {
@@ -148,6 +210,22 @@ func (s *Server) message(c *ada.Context) error {
 
 // rawMessage downloads a record's key or value (?part=key) exactly as stored,
 // schema framing included.
+//
+//	@Summary		Download a message key or value
+//	@Description	The record's key or value bytes exactly as stored, schema framing included, as an attachment.
+//	@Tags			messages
+//	@Produce		application/octet-stream
+//	@Param			cluster		path		string	true	"Cluster name"
+//	@Param			topic		path		string	true	"Topic name"
+//	@Param			partition	path		int		true	"Partition"					minimum(0)
+//	@Param			offset		path		int		true	"Offset"					minimum(0)
+//	@Param			part		query		string	false	"Which part to download"	Enums(key, value)	default(value)
+//	@Success		200			{file}		binary
+//	@Failure		400			{object}	apiError	"Invalid request"
+//	@Failure		403			{object}	apiError	"No access"
+//	@Failure		404			{object}	apiError	"Unknown cluster, topic or record, or the part is null"
+//	@Failure		502			{object}	apiError	"Kafka error"
+//	@Router			/clusters/{cluster}/topics/{topic}/messages/{partition}/{offset}/raw [get]
 func (s *Server) rawMessage(c *ada.Context) error {
 	ref, err := recordRef(c)
 	if err != nil {
@@ -194,6 +272,30 @@ func (s *Server) rawMessage(c *ada.Context) error {
 }
 
 // tail streams messages as server-sent events until the client disconnects.
+//
+//	@Summary		Follow a topic live
+//	@Description	Server-sent events: message events (kafka.TailEvent, also carrying progress), then end with the count sent, or error. Runs until the client disconnects or limit messages were sent.
+//	@Tags			messages
+//	@Produce		text/event-stream
+//	@Param			cluster		path		string	true	"Cluster name"
+//	@Param			topic		path		string	true	"Topic name"
+//	@Param			start		query		string	false	"Where to start"									Enums(newest, oldest, offset, timestamp, last)	default(newest)
+//	@Param			offset		query		int		false	"Start offset, or the record count for start=last"	minimum(0)
+//	@Param			timestamp	query		int		false	"Start time for start=timestamp, unix milliseconds"
+//	@Param			limit		query		int		false	"Stop after this many messages; 0 means no limit"	minimum(0)
+//	@Param			filter		query		string	false	"Filter script run on each record"
+//	@Param			q			query		string	false	"Keep records whose key, value or headers contain this text (case-insensitive)"
+//	@Param			raw			query		bool	false	"Skip Schema Registry decoding"
+//	@Param			key_as		query		string	false	"Read keys in this format instead of guessing"		Enums(text, json, msgpack, cbor, hex, base64, uint)
+//	@Param			value_as	query		string	false	"Read values in this format instead of guessing"	Enums(text, json, msgpack, cbor, hex, base64, uint)
+//	@Param			partitions	query		string	false	"Comma separated partitions; empty reads all"		example(0,1,2)
+//	@Success		200			{object}	kafka.TailEvent
+//	@Failure		400			{object}	apiError	"Invalid request"
+//	@Failure		403			{object}	apiError	"No access"
+//	@Failure		404			{object}	apiError	"Unknown cluster or topic"
+//	@Failure		429			{object}	apiError	"Too many live tails and replays running on this cluster"
+//	@Failure		502			{object}	apiError	"Kafka error"
+//	@Router			/clusters/{cluster}/topics/{topic}/tail [get]
 func (s *Server) tail(c *ada.Context) error {
 	p, err := parseRead(c.Request.URL.Query(), []string{kafka.StartNewest, kafka.StartOldest, kafka.StartOffset, kafka.StartTimestamp, kafka.StartLast},
 		"offset", "timestamp", "limit")
@@ -243,6 +345,22 @@ func (s *Server) tail(c *ada.Context) error {
 
 // ─── Writes ───────────────────────────────────────────────
 
+// produce
+//
+//	@Summary		Produce a message
+//	@Description	Writes one record, optionally serialized through the Schema Registry.
+//	@Tags			messages
+//	@Accept			json
+//	@Produce		json
+//	@Param			cluster	path		string					true	"Cluster name"
+//	@Param			topic	path		string					true	"Topic name"
+//	@Param			body	body		kafka.ProduceRequest	true	"Record"
+//	@Success		200		{object}	kafka.ProduceResult
+//	@Failure		400		{object}	apiError	"Invalid request"
+//	@Failure		403		{object}	apiError	"Read-only cluster or no access"
+//	@Failure		404		{object}	apiError	"Unknown cluster or topic"
+//	@Failure		502		{object}	apiError	"Kafka error"
+//	@Router			/clusters/{cluster}/topics/{topic}/messages [post]
 func (s *Server) produce(c *ada.Context) error {
 	req, err := bind[kafka.ProduceRequest](c)
 	if err != nil {
@@ -254,6 +372,22 @@ func (s *Server) produce(c *ada.Context) error {
 	})
 }
 
+// resend
+//
+//	@Summary		Resend messages
+//	@Description	Copies the given records, byte for byte, to the same or another topic.
+//	@Tags			messages
+//	@Accept			json
+//	@Produce		json
+//	@Param			cluster	path		string				true	"Cluster name"
+//	@Param			topic	path		string				true	"Topic name"
+//	@Param			body	body		kafka.ResendRequest	true	"Records and target"
+//	@Success		200		{array}		kafka.ResendResult
+//	@Failure		400		{object}	apiError	"Invalid request"
+//	@Failure		403		{object}	apiError	"Read-only cluster or no access"
+//	@Failure		404		{object}	apiError	"Unknown cluster or topic"
+//	@Failure		502		{object}	apiError	"Kafka error"
+//	@Router			/clusters/{cluster}/topics/{topic}/resend [post]
 func (s *Server) resend(c *ada.Context) error {
 	req, err := bind[kafka.ResendRequest](c)
 	if err != nil {
@@ -268,6 +402,23 @@ func (s *Server) resend(c *ada.Context) error {
 // replay streams newline-delimited JSON events: a plan, progress and a final
 // done. Closing the connection stops the replay; records still buffered in
 // the producer may or may not be written, as with any cancelled produce.
+//
+//	@Summary		Replay a range of messages
+//	@Description	Copies the records of an offset or time range, optionally filtered, to the same or another topic.
+//	@Description	The answer is newline-delimited JSON events: a plan, progress and a final done. Closing the connection stops the replay.
+//	@Tags			messages
+//	@Accept			json
+//	@Produce		application/x-ndjson
+//	@Param			cluster	path		string				true	"Cluster name"
+//	@Param			topic	path		string				true	"Topic name"
+//	@Param			body	body		kafka.ReplayRequest	true	"Range and target"
+//	@Success		200		{object}	kafka.ReplayEvent
+//	@Failure		400		{object}	apiError	"Invalid request"
+//	@Failure		403		{object}	apiError	"Read-only cluster or no access"
+//	@Failure		404		{object}	apiError	"Unknown cluster or topic"
+//	@Failure		429		{object}	apiError	"Too many live tails and replays running on this cluster"
+//	@Failure		502		{object}	apiError	"Kafka error"
+//	@Router			/clusters/{cluster}/topics/{topic}/replay [post]
 func (s *Server) replay(c *ada.Context) error {
 	req, err := bind[kafka.ReplayRequest](c)
 	if err != nil {
@@ -293,6 +444,22 @@ func (s *Server) replay(c *ada.Context) error {
 	return nil
 }
 
+// importRecords
+//
+//	@Summary		Import messages
+//	@Description	Writes a batch of records, for example an export of another topic.
+//	@Tags			messages
+//	@Accept			json
+//	@Produce		json
+//	@Param			cluster	path		string				true	"Cluster name"
+//	@Param			topic	path		string				true	"Topic name"
+//	@Param			body	body		kafka.ImportRequest	true	"Records"
+//	@Success		200		{array}		kafka.ImportResult
+//	@Failure		400		{object}	apiError	"Invalid request"
+//	@Failure		403		{object}	apiError	"Read-only cluster or no access"
+//	@Failure		404		{object}	apiError	"Unknown cluster or topic"
+//	@Failure		502		{object}	apiError	"Kafka error"
+//	@Router			/clusters/{cluster}/topics/{topic}/import [post]
 func (s *Server) importRecords(c *ada.Context) error {
 	req, err := bind[kafka.ImportRequest](c)
 	if err != nil {

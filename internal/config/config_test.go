@@ -235,3 +235,35 @@ func TestPrepareNormalizesAndReadsSecrets(t *testing.T) {
 		t.Fatalf("a missing password file must be reported: %v", err)
 	}
 }
+
+// Origins and headers the CORS middleware would panic on are refused at load.
+func TestValidateCORS(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cfg  func(*Config)
+		err  string
+	}{
+		{"none", func(*Config) {}, ""},
+		{"origins", func(c *Config) {
+			c.Server.CORS = CORS{AllowOrigins: []string{"https://app.example", "https://*.example.com"}, AllowHeaders: []string{"x-api-key"}, AllowCredentials: true}
+		}, ""},
+		{"any", func(c *Config) { c.Server.CORS.AllowOrigins = []string{"*"} }, ""},
+		{"no scheme", func(c *Config) { c.Server.CORS.AllowOrigins = []string{"app.example"} }, "needs a scheme"},
+		{"blank", func(c *Config) { c.Server.CORS.AllowOrigins = []string{" https://app.example"} }, "is not an origin"},
+		{"credentials with any", func(c *Config) { c.Server.CORS = CORS{AllowOrigins: []string{"*"}, AllowCredentials: true} }, "allow_credentials"},
+		{"bad header", func(c *Config) { c.Server.CORS.AllowHeaders = []string{"x api key"} }, "is not a header name"},
+		// One setting for the API and MCP; the old MCP keys say where to move.
+		{"old mcp origins", func(c *Config) { c.MCP = MCP{AllowOrigins: []string{"https://app.example"}} }, "move them to server.cors"},
+		{"old mcp headers", func(c *Config) { c.MCP = MCP{Enabled: true, AllowHeaders: []string{"x-api-key"}} }, "move them to server.cors"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &Config{Clusters: map[string]*Cluster{"local": {Brokers: []string{"localhost:9092"}}}}
+			tc.cfg(c)
+
+			err := c.validate()
+			if tc.err == "" && err != nil || tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)) {
+				t.Fatalf("err = %v, want %q", err, tc.err)
+			}
+		})
+	}
+}

@@ -24,6 +24,14 @@ type clusterInfo struct {
 	MCP []mcpEndpointInfo `json:"mcp"`
 }
 
+// appInfo
+//
+//	@Summary		Console information
+//	@Description	The configured banner text, the console version, the global features and the most messages one read returns.
+//	@Tags			console
+//	@Produce		json
+//	@Success		200	{object}	object{info=string,version=string,features=map[string]bool,max_limit=int}
+//	@Router			/info [get]
 func (s *Server) appInfo(c *ada.Context) error {
 	return c.SendJSON(map[string]any{
 		"info": s.info, "version": config.Version, "features": s.features,
@@ -31,6 +39,14 @@ func (s *Server) appInfo(c *ada.Context) error {
 	})
 }
 
+// clusters
+//
+//	@Summary		List clusters
+//	@Description	The configured clusters with their settings, features and MCP endpoints.
+//	@Tags			console
+//	@Produce		json
+//	@Success		200	{array}	clusterInfo
+//	@Router			/clusters [get]
 func (s *Server) clusters(c *ada.Context) error {
 	out := make([]clusterInfo, 0, len(s.registry.Names()))
 	for _, name := range s.registry.Names() {
@@ -48,24 +64,71 @@ func (s *Server) clusters(c *ada.Context) error {
 
 // overview and disk usage are kept in memory per cluster for a few seconds;
 // ?fresh=true (the Refresh button) asks for a new read.
+//
+//	@Summary		Cluster overview
+//	@Description	Brokers, controller and totals. Cached for a few seconds per cluster.
+//	@Tags			cluster
+//	@Produce		json
+//	@Param			cluster	path		string	true	"Cluster name"
+//	@Param			fresh	query		bool	false	"Skip the cache"
+//	@Success		200		{object}	kafka.Overview
+//	@Failure		403		{object}	apiError	"No access"
+//	@Failure		404		{object}	apiError	"Unknown cluster"
+//	@Failure		502		{object}	apiError	"Kafka error"
+//	@Router			/clusters/{cluster}/overview [get]
 func (s *Server) overview(c *ada.Context) error {
 	fresh := c.Request.URL.Query().Get("fresh") == "true"
 
 	return s.handle(c, func(cl *kafka.Client) (any, error) { return cl.Overview(c.Request.Context(), fresh) })
 }
 
+// diskUsage
+//
+//	@Summary		Disk usage by broker
+//	@Description	Log directory sizes. Cached for a few seconds per cluster.
+//	@Tags			cluster
+//	@Produce		json
+//	@Param			cluster	path		string	true	"Cluster name"
+//	@Param			fresh	query		bool	false	"Skip the cache"
+//	@Success		200		{object}	kafka.DiskUsage
+//	@Failure		403		{object}	apiError	"No access"
+//	@Failure		404		{object}	apiError	"Unknown cluster"
+//	@Failure		502		{object}	apiError	"Kafka error"
+//	@Router			/clusters/{cluster}/disk-usage [get]
 func (s *Server) diskUsage(c *ada.Context) error {
 	fresh := c.Request.URL.Query().Get("fresh") == "true"
 
 	return s.handle(c, func(cl *kafka.Client) (any, error) { return cl.DiskUsage(c.Request.Context(), fresh) })
 }
 
+// names
+//
+//	@Summary		Topic, group and subject names
+//	@Description	Names only, without offsets, sizes or lag; fast on large clusters.
+//	@Tags			cluster
+//	@Produce		json
+//	@Param			cluster	path		string	true	"Cluster name"
+//	@Success		200		{object}	kafka.Names
+//	@Failure		403		{object}	apiError	"No access"
+//	@Failure		404		{object}	apiError	"Unknown cluster"
+//	@Failure		502		{object}	apiError	"Kafka error"
+//	@Router			/clusters/{cluster}/names [get]
 func (s *Server) names(c *ada.Context) error {
 	return s.handle(c, func(cl *kafka.Client) (any, error) { return cl.Names(c.Request.Context()) })
 }
 
 // checkFilter lints a message filter with the engine that will run it. It is
 // cluster independent and touches no data.
+//
+//	@Summary		Check a message filter
+//	@Description	Lints a filter script with the engine that runs it. Touches no cluster.
+//	@Tags			console
+//	@Accept			json
+//	@Produce		json
+//	@Param			body	body		object{source=string}	true	"Filter source"
+//	@Success		200		{object}	object{problems=[]script.Problem}
+//	@Failure		400		{object}	apiError	"Invalid request"
+//	@Router			/filter/check [post]
 func (s *Server) checkFilter(c *ada.Context) error {
 	req, err := bind[struct {
 		Source string `json:"source"`

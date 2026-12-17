@@ -170,7 +170,14 @@ func mcpHandler(cfg *config.Config, registry *kafka.Registry, endpoints []mcpEnd
 		// One transport per endpoint, so a session from one path is not
 		// accepted on another with a different policy.
 		byPath[decoded] = mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
-			&mcp.StreamableHTTPOptions{SessionTimeout: cfg.MCP.SessionTimeout})
+			&mcp.StreamableHTTPOptions{
+				SessionTimeout: cfg.MCP.SessionTimeout,
+				// The SDK refuses a request that reaches a loopback address
+				// with another Host, which is every request from a proxy on
+				// the same host or in the same pod. mcpGuard refuses foreign
+				// origins, which is what stops a DNS-rebinding page.
+				DisableLocalhostProtection: true,
+			})
 		files[links.Path()] = links.Handler()
 	}
 
@@ -187,9 +194,12 @@ func mcpHandler(cfg *config.Config, registry *kafka.Registry, endpoints []mcpEnd
 	var handler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		byPath[r.URL.Path].ServeHTTP(w, r)
 	})
+	cors := cfg.Server.CORS
+	allowed := newOriginMatcher(cors.AllowOrigins)
+
 	handler = kafkamcp.Middleware(cfg.MCP.PublicURL)(handler)
 	handler = mcpAuditUser(cfg.Server.UserHeader, proxies, handler)
-	handler = mcpGuard(cfg.MCP, handler)
+	handler = mcpGuard(cfg.MCP.AuthToken, allowed, handler)
 
 	// Download and upload links take no bearer token: the agent's curl does
 	// not carry the MCP client's headers, and each link is its own one-time
@@ -198,14 +208,21 @@ func mcpHandler(cfg *config.Config, registry *kafka.Registry, endpoints []mcpEnd
 	var links http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		filesOf(files, r.URL.Path).ServeHTTP(w, r)
 	})
-	links = mcpGuard(config.MCP{AllowOrigins: cfg.MCP.AllowOrigins}, links)
-	if len(cfg.MCP.AllowOrigins) > 0 {
+	links = mcpGuard("", allowed, links)
+	if len(cors.AllowOrigins) > 0 {
 		handler = mcors.Middleware(mcors.WithConfig(mcors.Cors{
-			AllowOrigins: cfg.MCP.AllowOrigins,
+			AllowOrigins: cors.AllowOrigins,
 			AllowMethods: []string{http.MethodGet, http.MethodPost, http.MethodDelete, http.MethodOptions},
 			AllowHeaders: append([]string{"content-type", "accept", "authorization", "cache-control", "last-event-id", "mcp-session-id", "mcp-protocol-version"},
-				cfg.MCP.AllowHeaders...),
-			ExposeHeaders: []string{"Mcp-Session-Id"},
+				cors.AllowHeaders...),
+			AllowCredentials: cors.AllowCredentials,
+			// Browser clients read the session ID of initialize from the
+			// response and send it back; WWW-Authenticate says why a 401.
+			ExposeHeaders: []string{"Mcp-Session-Id", "Mcp-Protocol-Version", "WWW-Authenticate"},
+			// Chrome asks before a public page calls a server on a private
+			// address; answered only for allowed origins.
+			AllowPrivateNetwork: true,
+			MaxAge:              600,
 		}))(handler)
 	}
 
@@ -279,14 +296,16 @@ func mcpPath(value string) (string, error) {
 
 // mcpGuard refuses browser origins that are not allowed and requests without
 // the bearer token. CORS alone is not enough: a refused origin's POST would
-// still run the tool even though the page cannot read the answer.
-func mcpGuard(settings config.MCP, next http.Handler) http.Handler {
-	token := []byte(settings.AuthToken)
+// still run the tool even though the page cannot read the answer. An empty
+// token checks origins only. allowed is server.cors's, with the same
+// matching as the CORS headers, so an origin pattern such as
+// https://*.example.com that passes the preflight passes here too.
+func mcpGuard(authToken string, allowed originMatcher, next http.Handler) http.Handler {
+	token := []byte(authToken)
 	// Plain text, not the API's JSON: MCP clients read only the status, and
 	// the MCP SDK answers its own errors this way too.
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if origin := r.Header.Get("Origin"); origin != "" &&
-			!slices.Contains(settings.AllowOrigins, "*") && !slices.Contains(settings.AllowOrigins, origin) {
+		if origin := r.Header.Get("Origin"); origin != "" && !allowed.match(origin) {
 			http.Error(w, "origin not allowed", http.StatusForbidden)
 			return
 		}

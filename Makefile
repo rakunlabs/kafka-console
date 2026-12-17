@@ -60,6 +60,10 @@ env-down: ## Stop the local broker
 test: ## Run Go tests
 	@go test -race ./...
 
+.PHONY: docs
+docs: ## Regenerate the API's Swagger spec from the handler annotations
+	@go generate ./internal/server/
+
 .PHONY: lint
 lint: ## Lint Go code and type-check the UI
 	@golangci-lint run ./...

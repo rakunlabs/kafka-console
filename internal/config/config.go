@@ -285,12 +285,12 @@ func (c *Config) ClusterFeatures(name string) Features {
 // MCP is opt-in and read-only unless AllowWrites is explicitly enabled.
 // Cluster read_only remains a lower bound regardless of endpoint policy.
 type MCP struct {
-	Enabled      bool     `cfg:"enabled"`
-	AllowWrites  bool     `cfg:"allow_writes"`
-	AuthToken    string   `cfg:"auth_token" log:"-"`
+	Enabled     bool   `cfg:"enabled"`
+	AllowWrites bool   `cfg:"allow_writes"`
+	AuthToken   string `cfg:"auth_token" log:"-"`
+	// AllowOrigins and AllowHeaders are read only to refuse them: browser
+	// origins are allowed for the API and MCP together in server.cors.
 	AllowOrigins []string `cfg:"allow_origins"`
-	// AllowHeaders adds request headers allowed_origins may send, such as an
-	// API key an authenticating proxy in front of the console checks.
 	AllowHeaders []string `cfg:"allow_headers"`
 	// PublicURL overrides the address download and upload links are built
 	// on, such as https://kafka.example.com. Empty, the usual case, uses the
@@ -313,7 +313,12 @@ type MCP struct {
 
 // validate refuses endpoints that name no cluster the console knows, and
 // warns about settings that let anyone reaching the port use the tools.
-func (m MCP) validate(clusters map[string]*Cluster) error {
+func (m MCP) validate(clusters map[string]*Cluster, cors CORS) error {
+	if len(m.AllowOrigins) > 0 || len(m.AllowHeaders) > 0 {
+		return fmt.Errorf("mcp.allow_origins and mcp.allow_headers are no longer supported: move them to server.cors.allow_origins and server.cors.allow_headers, " +
+			"which allow those origins for the API as well as MCP")
+	}
+
 	if !m.Enabled {
 		return nil
 	}
@@ -344,8 +349,8 @@ func (m MCP) validate(clusters map[string]*Cluster) error {
 			slog.Warn("mcp.allow_writes is on without mcp.auth_token: anyone reaching the port can change clusters through MCP")
 		}
 
-		if slices.Contains(m.AllowOrigins, "*") {
-			slog.Warn(`mcp.allow_origins is "*" without mcp.auth_token: any web page can call the MCP tools`)
+		if slices.Contains(cors.AllowOrigins, "*") {
+			slog.Warn(`server.cors.allow_origins is "*" without mcp.auth_token: any web page can call the MCP tools`)
 		}
 	}
 
@@ -385,6 +390,61 @@ type Server struct {
 	// telemetry collector; false turns it off. Unset means on. Without a
 	// collector nothing is sent either way.
 	Telemetry *bool `cfg:"telemetry"`
+	// CORS lets pages on other origins call the JSON API and MCP from a
+	// browser.
+	CORS CORS `cfg:"cors"`
+}
+
+// CORS allows browser pages on other origins to call the API and the MCP
+// endpoints. Empty AllowOrigins, the default, allows none: only the
+// console's own UI.
+type CORS struct {
+	// AllowOrigins are exact origins such as https://app.example.com, or
+	// patterns with * and ? such as https://*.example.com; "*" allows all.
+	AllowOrigins []string `cfg:"allow_origins"`
+	// AllowHeaders adds request headers pages may send, such as an API key
+	// the authenticating proxy in front of the console checks.
+	AllowHeaders []string `cfg:"allow_headers"`
+	// AllowCredentials lets pages send the proxy's cookies, for proxies
+	// that sign users in with a session cookie. Not allowed with "*".
+	AllowCredentials bool `cfg:"allow_credentials"`
+}
+
+func (c CORS) validate(at string) error {
+	if err := validateOrigins(at+".allow_origins", c.AllowOrigins); err != nil {
+		return err
+	}
+
+	if c.AllowCredentials && slices.Contains(c.AllowOrigins, "*") {
+		return fmt.Errorf(`%s.allow_credentials cannot be used with allow_origins "*": list the origins`, at)
+	}
+
+	return validateHeaders(at+".allow_headers", c.AllowHeaders)
+}
+
+// validateOrigins refuses what the CORS middleware would panic on.
+func validateOrigins(at string, origins []string) error {
+	for _, o := range origins {
+		if o == "" || strings.TrimSpace(o) != o {
+			return fmt.Errorf("%s: %q is not an origin like https://app.example.com", at, o)
+		}
+
+		if o != "*" && !strings.Contains(o, "://") {
+			return fmt.Errorf("%s: %q needs a scheme, like https://%s", at, o, o)
+		}
+	}
+
+	return nil
+}
+
+func validateHeaders(at string, headers []string) error {
+	for _, h := range headers {
+		if h == "" || strings.ContainsAny(h, " \t\r\n\"(),/:;<=>?@[\\]{}") {
+			return fmt.Errorf("%s: %q is not a header name", at, h)
+		}
+	}
+
+	return nil
 }
 
 // TelemetryOn reports whether HTTP requests are measured.
@@ -675,6 +735,10 @@ func (c *Config) validate() error {
 		return fmt.Errorf("server.idle_timeout must not be negative")
 	}
 
+	if err := c.Server.CORS.validate("server.cors"); err != nil {
+		return err
+	}
+
 	if err := c.Cache.validate("cache"); err != nil {
 		return err
 	}
@@ -687,7 +751,7 @@ func (c *Config) validate() error {
 		return fmt.Errorf("mcp.output_dir is no longer supported: agents download and upload files straight to and from their own machine through one-time links, and nothing is stored on the console's host. Remove it")
 	}
 
-	if err := c.MCP.validate(c.Clusters); err != nil {
+	if err := c.MCP.validate(c.Clusters, c.Server.CORS); err != nil {
 		return err
 	}
 

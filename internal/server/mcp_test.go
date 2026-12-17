@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -271,7 +272,7 @@ func TestMCPCrossClusterToolsAreServed(t *testing.T) {
 }
 
 func TestMCPRejectsForeignOrigins(t *testing.T) {
-	handler := mcpGuard(config.MCP{AllowOrigins: []string{"https://ok.example"}},
+	handler := mcpGuard("", newOriginMatcher([]string{"https://ok.example"}),
 		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) }))
 	for origin, want := range map[string]int{"": http.StatusTeapot, "https://ok.example": http.StatusTeapot, "https://evil.example": http.StatusForbidden} {
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp/x", nil)
@@ -551,7 +552,8 @@ func TestMCPAuditUserComesFromTheConsole(t *testing.T) {
 func TestMCPPreflightAllowsConfiguredHeaders(t *testing.T) {
 	cfg := &config.Config{
 		Clusters: map[string]*config.Cluster{"local": {Brokers: []string{"localhost:1"}}},
-		MCP: config.MCP{Enabled: true, AllowOrigins: []string{"https://chat.example"}, AllowHeaders: []string{"x-api-key"},
+		Server:   config.Server{CORS: config.CORS{AllowOrigins: []string{"https://chat.example"}, AllowHeaders: []string{"x-api-key"}}},
+		MCP: config.MCP{Enabled: true,
 			Endpoints: map[string]*config.MCPEndpoint{"default": {Cluster: "local", Path: "/mcp/local"}}},
 	}
 	registry, err := kafka.NewRegistry(cfg)
@@ -701,5 +703,64 @@ func TestResolveMCP(t *testing.T) {
 	cfg.MCP.Enabled = false
 	if endpoints, err := resolveMCP(cfg); err != nil || endpoints != nil {
 		t.Fatalf("disabled MCP resolved %v, %v", endpoints, err)
+	}
+}
+
+// A browser MCP client on an allowed origin, reaching the console through a
+// proxy on the same host: the request arrives on a loopback address with the
+// proxy's public Host. initialize must answer, with the session ID readable
+// from script, and an origin that is not allowed must still be refused.
+func TestMCPBrowserClientBehindLocalProxy(t *testing.T) {
+	cfg := &config.Config{
+		Clusters: map[string]*config.Cluster{"local": {Brokers: []string{"localhost:1"}}},
+		Server:   config.Server{CORS: config.CORS{AllowOrigins: []string{"https://*.chat.example"}}},
+		MCP: config.MCP{Enabled: true, AuthToken: "secret",
+			Endpoints: map[string]*config.MCPEndpoint{"default": {Cluster: "local", Path: "/mcp/local"}}},
+	}
+	registry, err := kafka.NewRegistry(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	server := ada.New()
+	if err := mountTestMCP(server, cfg, registry); err != nil {
+		t.Fatal(err)
+	}
+	host := httptest.NewServer(server)
+	defer host.Close()
+
+	initialize := func(origin string) *http.Response {
+		body := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"browser","version":"1"}}}`
+		r, err := http.NewRequestWithContext(t.Context(), http.MethodPost, host.URL+"/mcp/local", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Host = "kafka.example.com"
+		r.Header.Set("Origin", origin)
+		r.Header.Set("Authorization", "Bearer secret")
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Accept", "application/json, text/event-stream")
+		resp, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = resp.Body.Close() })
+		return resp
+	}
+
+	resp := initialize("https://team.chat.example")
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("initialize: %d %s", resp.StatusCode, body)
+	}
+	if resp.Header.Get("Access-Control-Allow-Origin") != "https://team.chat.example" {
+		t.Fatalf("allow origin %q", resp.Header.Get("Access-Control-Allow-Origin"))
+	}
+	if resp.Header.Get("Mcp-Session-Id") == "" || !strings.Contains(resp.Header.Get("Access-Control-Expose-Headers"), "Mcp-Session-Id") {
+		t.Fatalf("session ID not readable by the page: %v", resp.Header)
+	}
+
+	if resp := initialize("https://evil.example"); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("other origin: %d", resp.StatusCode)
 	}
 }

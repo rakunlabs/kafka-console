@@ -7,6 +7,10 @@ server:
   # base_path: /kafka   # serve under a prefix behind a reverse proxy
   # user_header: X-User # header your auth proxy sets; logged on every write as "user"
   # trusted_proxies: ["10.0.0.0/8"]   # only these may set user_header and X-Forwarded-For
+  cors:                  # pages on other origins allowed to call /api/v1 and MCP (e.g. ../at chat)
+    allow_origins:
+      - "http://localhost:3000"
+      - "http://127.0.0.1:3000"
 
 # features:              # every feature is on unless set to false (see README)
 #   security: false      # ACL, SCRAM user and quota pages
@@ -24,9 +28,7 @@ mcp:
   # Set KAFKA_CONSOLE_MCP_AUTH_TOKEN when starting the console to require a
   # bearer token; keep the token out of this file.
   allow_writes: true     # local only: writes still need MCP's confirm preview
-  allow_origins:         # browser MCP clients allowed to connect (e.g. ../at chat)
-    - "http://localhost:3000"
-    - "http://127.0.0.1:3000"
+  # browser MCP clients are allowed by server.cors above
 
 # OTLP metrics and traces; set OTEL_EXPORTER_OTLP_ENDPOINT or collector to send.
 # telemetry:

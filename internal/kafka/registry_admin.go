@@ -259,7 +259,7 @@ type SchemaVersion struct {
 	ID         int                  `json:"id"`
 	Type       string               `json:"type"`
 	Schema     string               `json:"schema"`
-	References []sr.SchemaReference `json:"references"`
+	References []sr.SchemaReference `json:"references" swaggertype:"array,object"`
 	Deleted    bool                 `json:"deleted"`
 	// Messages lists protobuf message names, for producing.
 	Messages []string `json:"messages,omitempty"`
@@ -539,7 +539,7 @@ type CreateSchemaRequest struct {
 	Subject    string               `json:"subject"`
 	Type       string               `json:"type"`
 	Schema     string               `json:"schema"`
-	References []sr.SchemaReference `json:"references"`
+	References []sr.SchemaReference `json:"references" swaggertype:"array,object"`
 	Normalize  bool                 `json:"normalize"`
 }
 

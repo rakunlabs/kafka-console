@@ -149,3 +149,92 @@ func TestFeaturesJSON(t *testing.T) {
 		t.Errorf("cluster features %v", f)
 	}
 }
+
+// A page on an allowed origin can call the API from a browser: the
+// preflight passes and writes are not refused as cross-site. Other origins
+// get neither, and without server.cors no origin is allowed.
+func TestAPICORS(t *testing.T) {
+	cfg := func(cors config.CORS) *config.Config {
+		return &config.Config{
+			Server:   config.Server{BasePath: "/console", CORS: cors},
+			Clusters: map[string]*config.Cluster{"local": {Brokers: []string{"localhost:1"}}},
+		}
+	}
+
+	request := func(h http.Handler, method, origin string, headers map[string]string) *httptest.ResponseRecorder {
+		r := httptest.NewRequestWithContext(t.Context(), method, "/console/api/v1/clusters/nope/topics/t/messages", nil)
+		r.Header.Set("Origin", origin)
+		r.Header.Set("Sec-Fetch-Site", "cross-site")
+		for k, v := range headers {
+			r.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	preflight := map[string]string{"Access-Control-Request-Method": http.MethodPost, "Access-Control-Request-Headers": "content-type,x-api-key"}
+
+	h := newTestServer(t, cfg(config.CORS{AllowOrigins: []string{"https://*.example.com"}, AllowHeaders: []string{"x-api-key"}}))
+
+	w := request(h, http.MethodOptions, "https://ops.example.com", preflight)
+	if w.Header().Get("Access-Control-Allow-Origin") != "https://ops.example.com" {
+		t.Fatalf("allowed preflight: %d %v", w.Code, w.Header())
+	}
+
+	// The cluster is unknown, so getting past the origin check is a 404.
+	if w := request(h, http.MethodPost, "https://ops.example.com", nil); w.Code != http.StatusNotFound || w.Header().Get("Access-Control-Allow-Origin") == "" {
+		t.Fatalf("allowed write: %d %s %v", w.Code, w.Body.String(), w.Header())
+	}
+
+	if w := request(h, http.MethodOptions, "https://evil.example", preflight); w.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("other origin preflight allowed: %v", w.Header())
+	}
+
+	if w := request(h, http.MethodPost, "https://evil.example", nil); w.Code != http.StatusForbidden {
+		t.Fatalf("other origin write: %d", w.Code)
+	}
+
+	off := newTestServer(t, cfg(config.CORS{}))
+	if w := request(off, http.MethodOptions, "https://ops.example.com", preflight); w.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("no CORS configured, preflight allowed: %v", w.Header())
+	}
+
+	if w := request(off, http.MethodPost, "https://ops.example.com", nil); w.Code != http.StatusForbidden {
+		t.Fatalf("no CORS configured, write: %d", w.Code)
+	}
+}
+
+// The Swagger UI and its spec are served under the base path, with the
+// spec's base path pointing at the API there.
+func TestAPIDocs(t *testing.T) {
+	h := newTestServer(t, &config.Config{
+		Server:   config.Server{BasePath: "/console"},
+		Clusters: map[string]*config.Cluster{"local": {Brokers: []string{"localhost:1"}}},
+	})
+
+	if w := serve(t, h, http.MethodGet, "/console/api/docs"); w.Code != http.StatusMovedPermanently || w.Header().Get("Location") != "/console/api/docs/" {
+		t.Fatalf("docs root: %d %q", w.Code, w.Header().Get("Location"))
+	}
+
+	if w := serve(t, h, http.MethodGet, "/console/api/docs/index.html"); w.Code != http.StatusOK {
+		t.Fatalf("index: %d", w.Code)
+	}
+
+	w := serve(t, h, http.MethodGet, "/console/api/docs/doc.json")
+
+	var spec struct {
+		BasePath string                     `json:"basePath"`
+		Paths    map[string]json.RawMessage `json:"paths"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &spec); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("spec: %d %v", w.Code, err)
+	}
+
+	if spec.BasePath != "/console/api/v1" {
+		t.Errorf("basePath %q", spec.BasePath)
+	}
+
+	if _, ok := spec.Paths["/clusters/{cluster}/topics/{topic}/count"]; !ok {
+		t.Errorf("count endpoint missing from the spec")
+	}
+}

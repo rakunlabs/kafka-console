@@ -109,6 +109,8 @@ server:
   # trusted_proxies: ["10.0.0.0/8"]  # only these may set user_header and X-Forwarded-For
   # idle_timeout: 2m     # close idle keep-alive connections
   # telemetry: false     # stop HTTP request metrics and spans
+  # cors:                # let pages on other origins call the API and MCP; see HTTP API below
+  #   allow_origins: ["https://dashboards.example.com"]
 
 # features:              # every feature is on unless set to false; see Features below
 #   create_topic: false
@@ -341,6 +343,48 @@ and its target. Request bodies are not stored, and secrets are redacted.
 ```json
 {"level":"INFO","msg":"audit","user":"ada@example.com","cluster":"prod","action":"groups.reset","method":"POST","status":200,"target_group":"billing"}
 ```
+
+### HTTP API
+
+Everything the UI does goes through a JSON API under `/api/v1`, and scripts
+can call it too. Browse and try it at `/api/docs/` (Swagger UI; under
+`base_path` when one is set). The proxy that protects the UI protects the API
+and the docs as well.
+
+To ask how many messages a topic holds, for example a dead letter topic:
+
+```sh
+curl -s https://kafka.example.com/api/v1/clusters/prod/topics/orders-dlq/count
+# {"topic":"orders-dlq","messages":1234,"partitions":[{"partition":0,"low":10,"high":600,"messages":590}, ...]}
+```
+
+Add `?group=orders-reprocessor` to also get `unconsumed`, the messages that
+group has not committed yet. The count comes from offsets, so no message is
+read and it is cheap to poll. On compacted or transactional topics it counts
+offsets, which include removed records and transaction markers.
+
+Pages on other origins, such as an internal dashboard or a browser MCP
+client, may call the API and the [MCP endpoints](#mcp-endpoint) from the
+browser once their origin is allowed:
+
+```yaml
+server:
+  cors:
+    allow_origins:                # exact, or * and ? patterns; "*" allows any
+      - https://dashboards.example.com
+      - https://*.tools.example.com
+    # allow_headers: ["x-api-key"] # extra headers pages send, e.g. for your proxy
+    # allow_credentials: true      # send the proxy's session cookie; not with "*"
+```
+
+Without `server.cors` only the console's own UI may call the API, and no
+page may use MCP, from a browser; scripts and `curl` are not affected. Writes from other origins are
+refused unless the origin is listed. An allowed origin can do whatever the
+proxy lets its users do, writes included. If the proxy signs users in with a
+cookie, set `allow_credentials` and have the page send credentials. The proxy
+must pass `OPTIONS` preflights through without authentication.
+
+Regenerate the spec after changing a handler's annotations with `make docs`.
 
 ### Metrics (OpenTelemetry)
 
@@ -725,13 +769,22 @@ principal, MCP client and the user from `server.user_header`, under the same
 
 The bearer token is optional only when a trusted authenticating proxy or network
 boundary already protects MCP. Proxy protection must cover `/mcp` as well as
-`/api`. Browser origins are rejected by default; allow a trusted browser MCP
-client with `mcp.allow_origins: ["https://trusted-client.example"]`. An allowed
-origin may drive all tools exposed to it. The UI's existing auth behavior is unchanged.
-If the proxy checks its own header, such as `X-API-Key`, list it in
-`mcp.allow_headers: ["x-api-key"]` so the browser's preflight allows it. The
-proxy must pass `OPTIONS` preflights through without that header, since browsers
-never send it on a preflight.
+`/api`. Browser origins are rejected by default. Browser MCP clients are
+allowed by the same `server.cors` setting as the API (see
+[HTTP API](#http-api)), so one list covers both:
+
+```yaml
+server:
+  cors:
+    allow_origins: ["https://trusted-client.example"]   # patterns like https://*.example.com work too
+    # allow_headers: ["x-api-key"]   # a header your proxy checks
+```
+
+An allowed origin may drive all tools exposed to it. The UI's existing auth
+behavior is unchanged. The proxy must pass `OPTIONS` preflights through
+without its own header, since browsers never send it on a preflight. The
+former `mcp.allow_origins` and `mcp.allow_headers` are refused at start with
+a message saying where to move them.
 
 ## Development
 
